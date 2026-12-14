@@ -58,7 +58,11 @@ if Mix.env() == :test do
 
   config :ash_workflow,
     ash_domains:
-      [AshWorkflowTest.Domain, AshWorkflowTest.Postgres.Domain] ++ recipe_fixture_domains,
+      [
+        AshWorkflowTest.Domain,
+        AshWorkflowTest.ActorRequiredDomain,
+        AshWorkflowTest.Postgres.Domain
+      ] ++ recipe_fixture_domains,
     recipe_fixture_domains: recipe_fixture_domains,
     ecto_repos: [AshWorkflowTest.Repo]
 

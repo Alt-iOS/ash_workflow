@@ -15,6 +15,12 @@ defmodule AshWorkflow.Changes.ConditionalOnSuccess do
   first route whose `when` expression matches wins; a route with no `when`
   (an unconditional fallback) always matches.
 
+  Aggregates and related fields a route references are loaded before the
+  routes run, in the action's transaction and after its earlier
+  `before_action` hooks, so a route can count related records one of them
+  wrote. A calculation is evaluated from the changeset's attributes, so one
+  built on an aggregate or a related field reads it as unloaded.
+
   If no route matches, that is a distinct failure rather than a silent no-op:
   `AshWorkflow.Errors.NoMatchingRoute` is added to the changeset, which fails
   the action and sends it down the step's own error path the same way any
@@ -30,20 +36,22 @@ defmodule AshWorkflow.Changes.ConditionalOnSuccess do
   use Ash.Resource.Change
 
   alias AshWorkflow.Errors.NoMatchingRoute
+  alias AshWorkflow.Routing
 
   @impl true
-  def change(changeset, opts, _context) do
+  def change(changeset, opts, context) do
     routes = opts[:routes]
     step_name = opts[:step_name]
     action_name = opts[:action]
     resource = changeset.resource
 
     Ash.Changeset.before_action(changeset, fn changeset ->
-      record = record_after_action(changeset)
-
-      case find_matching_target(routes, record, resource) do
+      case routed(changeset, routes, resource, context.actor) do
         {:ok, target} ->
           AshStateMachine.transition_state(changeset, target)
+
+        {:error, error} ->
+          Ash.Changeset.add_error(changeset, error)
 
         {:error, route, error} ->
           Ash.Changeset.add_error(
@@ -64,6 +72,42 @@ defmodule AshWorkflow.Changes.ConditionalOnSuccess do
       end
     end)
   end
+
+  # Aggregates and related fields a route reads are loaded onto the record
+  # first, inside the action's transaction, so a route can count what an
+  # earlier hook of the same action wrote. A calculation is left to the route's
+  # own evaluation, which reads the attributes the action computed and has not
+  # yet stored; the data layer would compute it from the stored ones.
+  defp routed(changeset, routes, resource, actor) do
+    record = record_after_action(changeset)
+
+    routes
+    |> Enum.flat_map(&Routing.references(&1.when, resource))
+    |> Enum.filter(&stored_elsewhere?/1)
+    |> Enum.map(&Routing.load_path/1)
+    |> Enum.uniq()
+    |> case do
+      [] ->
+        {:ok, record}
+
+      loads ->
+        Ash.load(record, loads,
+          domain: changeset.domain,
+          tenant: changeset.tenant,
+          actor: actor,
+          authorize?: false
+        )
+    end
+    |> case do
+      {:ok, record} -> find_matching_target(routes, record, resource)
+      {:error, error} -> {:error, error}
+    end
+  end
+
+  defp stored_elsewhere?(%Ash.Query.Ref{relationship_path: [_ | _]}), do: true
+  defp stored_elsewhere?(%Ash.Query.Ref{attribute: %Ash.Query.Aggregate{}}), do: true
+  defp stored_elsewhere?(%Ash.Query.Ref{attribute: %Ash.Resource.Aggregate{}}), do: true
+  defp stored_elsewhere?(_ref), do: false
 
   # Folds the changeset's pending attribute changes into its data, so route
   # conditions see what the step's action computed — screen_score set by a

@@ -55,13 +55,13 @@ defmodule AshWorkflow.Changes.ConditionalTransition do
   alias AshWorkflow.Telemetry
 
   @impl true
-  def change(changeset, opts, _context) do
+  def change(changeset, opts, context) do
     routes = opts[:routes]
     transition_name = opts[:transition_name]
     accept = opts[:accept] || []
 
     Ash.Changeset.before_action(changeset, fn changeset ->
-      case Routing.load_references(changeset.data, routes, load_opts(changeset)) do
+      case Routing.load_references(changeset.data, routes, load_opts(changeset, context)) do
         {:ok, loaded} ->
           # Only accepted input, not every pending change: a route must still see
           # the state before this call when one of the action's changes writes to it.
@@ -75,8 +75,14 @@ defmodule AshWorkflow.Changes.ConditionalTransition do
   end
 
   # Routing reads the record as the workflow sees it, not as the actor may.
-  defp load_opts(changeset) do
-    [domain: changeset.domain, tenant: changeset.tenant, authorize?: false]
+  # The actor is still named, for a domain that requires one on every call.
+  defp load_opts(changeset, context) do
+    [
+      domain: changeset.domain,
+      tenant: changeset.tenant,
+      actor: context.actor,
+      authorize?: false
+    ]
   end
 
   defp route(changeset, routes, record, transition_name) do

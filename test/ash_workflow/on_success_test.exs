@@ -127,6 +127,32 @@ defmodule AshWorkflow.OnSuccessTest do
       {:ok, result} = Ash.update(record, action: :run_screening)
       assert result.state == :interview
     end
+
+    test "a route reads an aggregate the record was not loaded with" do
+      {:ok, direct} = AshWorkflowTest.Reviewer.create(%{name: "Direct"})
+      {:ok, referred} = AshWorkflowTest.Reviewer.create(%{name: "Referred"})
+
+      for {sponsor, state} <- [{direct, :activated}, {referred, :compliance}] do
+        {:ok, record} =
+          AshWorkflowTest.AggregateOnSuccessWorkflow.create(%{sponsor_id: sponsor.id})
+
+        assert {:ok, %{state: ^state}} = Ash.update(record, action: :screen)
+      end
+    end
+
+    test "a route's load names the caller's actor, for a domain that requires one" do
+      actor = %AshWorkflowTest.SystemActor{reason: "test"}
+      {:ok, sponsor} = AshWorkflowTest.Reviewer.create(%{name: "Direct"})
+
+      {:ok, record} =
+        Ash.create(AshWorkflowTest.ActorRequiredRouteWorkflow, %{sponsor_id: sponsor.id},
+          action: :create,
+          actor: actor
+        )
+
+      assert {:ok, %{state: :review} = record} = Ash.update(record, action: :screen, actor: actor)
+      assert {:ok, %{state: :activated}} = Ash.update(record, action: :refer, actor: actor)
+    end
   end
 
   describe "inline keyword shorthand" do

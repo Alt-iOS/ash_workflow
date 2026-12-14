@@ -226,6 +226,11 @@ step :send_offer, action: :send_offer_email, on_success: :awaiting_response, on_
   distinct failure, not a silent no-op: `AshWorkflow.Errors.NoMatchingRoute`
   is added to the changeset, naming the step and the action, and it runs down
   `on_error` the same as any other action failure.
+- An aggregate or a related field a condition reads is loaded before the
+  conditions run, in the action's transaction, so a condition can count
+  related records the action wrote: `when: expr(mismatch_count > 0)`. A
+  calculation is evaluated from the attributes the action computed, so one
+  built on an aggregate or a related field reads it as unloaded.
 - Every `on_success` target must be a step declared elsewhere in the workflow.
 - Conditions use SQL-style three-valued logic: comparing a `nil` attribute
   evaluates to `nil`, not `false`. A route whose condition evaluates to `nil`
