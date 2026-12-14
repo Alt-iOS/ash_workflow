@@ -296,6 +296,8 @@ step :detailed_review do
 end
 ```
 
+A transition declared on more than one step, or with `route` conditions, runs as an atomic update when every route reads only attributes of the record that the call does not supply. That is what lets a bulk update over a query, such as a `signals_in` listener, run it: each row takes the route it matches, and a row in a step that does not declare the transition fails with `AshStateMachine.Errors.NoMatchingTransition`. A route that reads a relationship, a calculation, an aggregate or accepted input keeps the transition non-atomic.
+
 ### Accepting Input on Transitions
 
 If a transition needs to accept user input, define a matching update action:
