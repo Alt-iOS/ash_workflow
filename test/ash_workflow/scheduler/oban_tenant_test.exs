@@ -20,6 +20,16 @@ defmodule AshWorkflow.Scheduler.ObanTenantTest do
     assert_enqueued(args: %{"primary_key" => %{"id" => record.id}, "tenant" => "tenant_a"})
   end
 
+  test "the queued job takes the options the scheduler's job_opts gives its record" do
+    create!("tenant_a")
+
+    Workflow
+    |> Ash.Changeset.for_create(:create, %{title: "Urgent"}, tenant: "tenant_a")
+    |> Ash.create!()
+
+    assert [0, 2] = all_enqueued(queue: :workflow) |> Enum.map(& &1.priority) |> Enum.sort()
+  end
+
   test "the job runs the step inside that tenant" do
     record = create!("tenant_a")
     other = create!("tenant_b")

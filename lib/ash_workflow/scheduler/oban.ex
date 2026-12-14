@@ -57,6 +57,13 @@ defmodule AshWorkflow.Scheduler.Oban do
           scheduler {AshWorkflow.Scheduler.Oban,
                      trigger: [read_action: :for_worker, trigger_once?: true]}
 
+    * `:job_opts` — a function of the record returning `AshOban.run_trigger/3` options for
+      the job queued when that record enters an automatic step, for what
+      depends on the record, such as its priority. A job the cron poll queues
+      takes the trigger's own options.
+
+          scheduler {AshWorkflow.Scheduler.Oban, job_opts: &MyApp.Order.job_opts/1}
+
   ## Entering an automatic step
 
   An automatic step has no deadline, so a record is due the moment it enters
@@ -156,7 +163,12 @@ defmodule AshWorkflow.Scheduler.Oban do
 
   @impl AshWorkflow.Scheduler
   def step_entered(%resource{} = record, works) do
-    opts = tenant_opts(resource, record.__metadata__[:tenant])
+    {_scheduler, scheduler_opts} = AshWorkflow.Info.scheduler(resource)
+
+    opts =
+      resource
+      |> tenant_opts(record.__metadata__[:tenant])
+      |> Keyword.merge(job_opts(scheduler_opts[:job_opts], record))
 
     works
     |> Enum.filter(&(&1.kind == :step))
@@ -171,6 +183,9 @@ defmodule AshWorkflow.Scheduler.Oban do
     stream = Keyword.take(opts, [:stream_with, :stream_batch_size])
     if stream[:stream_with], do: Keyword.put_new(stream, :stream_batch_size, 250), else: stream
   end
+
+  defp job_opts(nil, _record), do: []
+  defp job_opts(fun, record), do: fun.(record)
 
   defp tenant_opts(resource, tenant) do
     if tenant && ResourceInfo.multitenancy_strategy(resource),
