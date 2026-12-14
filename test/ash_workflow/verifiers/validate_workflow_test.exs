@@ -26,6 +26,7 @@ defmodule AshWorkflow.Verifiers.ValidateWorkflowTest do
       terminal: opts[:terminal] || false,
       on_success: on_success(opts[:on_success]),
       on_error: opts[:on_error],
+      on_error_action: opts[:on_error_action],
       policy: opts[:policy],
       transitions: opts[:transitions] || [],
       timeouts: opts[:timeouts] || [],
@@ -457,22 +458,108 @@ defmodule AshWorkflow.Verifiers.ValidateWorkflowTest do
         ])
 
       assert {:error, %Spark.Error.DslError{message: message}} = ValidateWorkflow.verify(dsl)
-      assert message =~ "must have either action or transition_to"
+      assert message =~ "must have an action, a transition_to, or both"
     end
 
-    test "timeout with both action and transition_to fails" do
+    test "a timeout may move the record with its own action" do
+      dsl =
+        build_dsl(
+          [
+            step(:waiting,
+              transitions: [transition(:go, :done)],
+              timeouts: [timeout(:lapse, action: :lapse, transition_to: :escalated)]
+            ),
+            step(:done, terminal: true),
+            step(:escalated, terminal: true)
+          ],
+          [:lapse]
+        )
+
+      assert :ok = ValidateWorkflow.verify(dsl)
+    end
+
+    test "the action a timeout moves the record with may be run by nothing else" do
+      dsl =
+        build_dsl(
+          [
+            step(:waiting,
+              transitions: [transition(:lapse, :done)],
+              timeouts: [timeout(:lapse, action: :lapse, transition_to: :escalated)]
+            ),
+            step(:done, terminal: true),
+            step(:escalated, terminal: true)
+          ],
+          [:lapse]
+        )
+
+      assert {:error, %Spark.Error.DslError{message: message}} = ValidateWorkflow.verify(dsl)
+      assert message =~ "Action :lapse is the action timeout :lapse on step :waiting moves"
+    end
+  end
+
+  describe "on_error_action and where validation" do
+    test "an update action beside on_error is valid" do
+      dsl =
+        build_dsl(
+          [
+            step(:sync,
+              action: :sync,
+              on_success: :done,
+              on_error: :failed,
+              on_error_action: :fail
+            ),
+            step(:done, terminal: true),
+            step(:failed, terminal: true)
+          ],
+          [:sync, :fail]
+        )
+
+      assert :ok = ValidateWorkflow.verify(dsl)
+    end
+
+    test "without on_error fails" do
+      dsl =
+        build_dsl(
+          [
+            step(:sync, action: :sync, on_success: :done, on_error_action: :fail),
+            step(:done, terminal: true)
+          ],
+          [:sync, :fail]
+        )
+
+      assert {:error, %Spark.Error.DslError{message: message}} = ValidateWorkflow.verify(dsl)
+      assert message =~ "declares on_error_action without on_error"
+    end
+
+    test "where on a step with no action fails" do
       dsl =
         build_dsl([
-          step(:waiting,
-            transitions: [transition(:go, :done)],
-            timeouts: [timeout(:broken, action: :remind, transition_to: :escalated)]
-          ),
-          step(:done, terminal: true),
-          step(:escalated, terminal: true)
+          %{step(:review, transitions: [transition(:approve, :done)]) | where: false},
+          step(:done, terminal: true)
         ])
 
       assert {:error, %Spark.Error.DslError{message: message}} = ValidateWorkflow.verify(dsl)
-      assert message =~ "must have either action or transition_to, not both"
+      assert message =~ "Step :review declares where without an action"
+    end
+
+    test "sharing the action with the step's own work fails" do
+      dsl =
+        build_dsl(
+          [
+            step(:sync,
+              action: :sync,
+              on_success: :done,
+              on_error: :failed,
+              on_error_action: :sync
+            ),
+            step(:done, terminal: true),
+            step(:failed, terminal: true)
+          ],
+          [:sync]
+        )
+
+      assert {:error, %Spark.Error.DslError{message: message}} = ValidateWorkflow.verify(dsl)
+      assert message =~ "Action :sync is the action on_error_action on step :sync moves"
     end
   end
 

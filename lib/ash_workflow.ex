@@ -99,6 +99,7 @@ defmodule AshWorkflow do
     describe:
       "Declares a time-based action or forced transition if the workflow stays in this step too long.",
     target: Entities.Timeout,
+    imports: [Ash.Expr],
     args: [:name],
     schema: Entities.Timeout.attribute_schema(),
     entities: [
@@ -113,6 +114,7 @@ defmodule AshWorkflow do
     describe:
       "Declares a recurring action that runs on an interval for as long as the workflow stays in this step.",
     target: Entities.Every,
+    imports: [Ash.Expr],
     args: [:name, {:optional, :interval}],
     schema: Entities.Every.attribute_schema(),
     entities: [
@@ -176,7 +178,7 @@ defmodule AshWorkflow do
     target: Entities.Step,
     args: [:name],
     schema: Entities.Step.attribute_schema(),
-    imports: [AshWorkflow.Checks],
+    imports: [AshWorkflow.Checks, Ash.Expr],
     entities: [
       transitions: [@transition],
       timeouts: [@timeout],
@@ -260,6 +262,23 @@ defmodule AshWorkflow do
         Defaults to `workflow_terminated_at`.
 
         Rename it when the resource already has a field by that name.
+        """
+      ],
+      default_policies?: [
+        type: :boolean,
+        default: true,
+        doc: """
+        Whether to add the catch-all policy that authorizes the workflow's
+        actions, the `:read` action and every create action with
+        `authorize_if always()`.
+
+        Set to `false` on a resource that declares its own policies for those
+        actions, so that an action none of them covers stays forbidden. The
+        AshOban bypass, step policies, signal policies and the undo policy are
+        still added. The bypass covers the actions a job runs, not the read that
+        finds its records, so the read policy has to admit the scheduler's actor.
+        `AshWorkflow.Scheduler.Precise` runs no Oban job, so its timeline needs
+        `authorize?: false` or an actor the resource's policies admit.
         """
       ],
       generate_indexes?: [

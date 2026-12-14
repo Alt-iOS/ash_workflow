@@ -193,9 +193,14 @@ defmodule AshWorkflow.Scheduler do
   With `entered_step?: true`, the same work also goes to `c:step_entered/2`.
   `AshWorkflow.Changes.RecordEvent` passes it when the record has entered its
   step rather than stayed in it.
+
+  `:tenant` is the tenant the state change ran in. It is put in the record's
+  metadata before the record reaches the scheduler, since the record an
+  `after_action` hook holds may not carry it yet.
   """
   @spec notify_state_change(Ash.Resource.record(), keyword()) :: :ok
   def notify_state_change(record, opts \\ []) do
+    record = put_tenant(record, opts[:tenant])
     resource = record.__struct__
     {module, _opts} = AshWorkflow.Info.scheduler(resource)
 
@@ -221,6 +226,9 @@ defmodule AshWorkflow.Scheduler do
         :ok
     end
   end
+
+  defp put_tenant(record, nil), do: record
+  defp put_tenant(record, tenant), do: Ash.Resource.put_metadata(record, :tenant, tenant)
 
   # Loaded here, in the caller's process and transaction, because a registering
   # scheduler computes the deadline in its own process, which may not be able to
@@ -292,7 +300,7 @@ defmodule AshWorkflow.Scheduler do
   def execute(%Work{} = work, record, opts \\ []) do
     attempt = Keyword.get(opts, :attempt, 1)
 
-    case run_action(work.action, record, opts) do
+    case run_action(work.action, record, %{}, opts) do
       {:ok, record} ->
         {:ok, record}
 
@@ -310,9 +318,13 @@ defmodule AshWorkflow.Scheduler do
   # `Ash.Changeset.for_update/4` runs the action's changes while building the
   # changeset, so an exception surfaces before `Ash.update/2` is ever reached
   # and would otherwise escape past the error path.
-  defp run_action(action, record, opts) do
+  defp run_action(action, record, params, opts) do
     record
-    |> Ash.Changeset.for_update(action, %{}, action_opts(opts))
+    |> Ash.Changeset.for_update(
+      action,
+      params,
+      [skip_unknown_inputs: [:error]] ++ action_opts(opts)
+    )
     |> Ash.update(action_opts(opts))
   rescue
     error -> {:error, error}
@@ -320,8 +332,10 @@ defmodule AshWorkflow.Scheduler do
 
   defp handle_error(%Work{on_error: nil}, _record, error, _opts), do: {:error, error}
 
+  # ash_oban hands a trigger's `on_error` action the failure as `error`, so it
+  # is given here too, and dropped by an action that declares no such argument.
   defp handle_error(%Work{on_error: on_error}, record, error, opts) do
-    case run_action(on_error, record, opts) do
+    case run_action(on_error, record, %{error: error}, opts) do
       {:ok, record} -> {:ok, record}
       # The on_error action failing is worse than the original failure, because
       # the record is now stuck in a step nothing will retry it out of.

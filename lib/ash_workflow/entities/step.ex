@@ -5,6 +5,8 @@ defmodule AshWorkflow.Entities.Step do
     :name,
     :action,
     :on_error,
+    :on_error_action,
+    :where,
     :policy,
     __spark_metadata__: nil,
     initial: false,
@@ -23,6 +25,8 @@ defmodule AshWorkflow.Entities.Step do
           action: atom() | nil,
           on_success: [AshWorkflow.Entities.Route.t()],
           on_error: atom() | nil,
+          on_error_action: atom() | nil,
+          where: Ash.Expr.t() | nil,
           policy: term() | nil,
           initial: boolean(),
           terminal: boolean(),
@@ -60,6 +64,26 @@ defmodule AshWorkflow.Entities.Step do
     on_error: [
       type: :atom,
       doc: "The step to transition to on failure. Optional, for automatic steps."
+    ],
+    on_error_action: [
+      type: :atom,
+      doc: """
+      An update action of yours that performs the move to `on_error`, in place
+      of the generated one. AshWorkflow adds the transition to it, and it is
+      given the failure as its `error` argument when it declares one
+      (`argument :error, :term`), so it can store what went wrong. A record
+      whose `on_error_action` fails stays in the step. Requires `on_error`.
+      """
+    ],
+    where: [
+      type: :any,
+      doc: """
+      An Ash expression a record must also satisfy for this automatic step's action to run, for example
+      `expr(held == false)`. It is added to the condition the scheduler selects
+      records with, so a record it excludes is left in the step until the
+      expression holds. A related resource it reads is read under that
+      resource's own read policy, as the scheduler's actor.
+      """
     ],
     policy: [
       type: :any,

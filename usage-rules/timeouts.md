@@ -104,7 +104,7 @@ Use for:
 - SLA enforcement
 - Automatic escalation to a different review queue
 
-Transition timeouts generate a hidden `__timeout_<step>_<name>` action — you do not need to define anything. The name is scoped to the step, so two steps may each declare a timeout with the same name.
+Transition timeouts generate a hidden `__timeout_<step>_<name>` action — you do not need to define anything. One that also names an `action` uses that action instead. The name is scoped to the step, so two steps may each declare a timeout with the same name.
 
 ## Recurring Actions with `every`
 
@@ -334,21 +334,13 @@ The value must be a positive integer.
 
 ## Common Mistakes
 
-### Using both `action` and `transition_to`
+### Sharing the action of a timeout that has both `action` and `transition_to`
 
 ```elixir
-# Bad — compile error
-timeout :reminder, fire_after: {3, :days}, action: :send_reminder, transition_to: :escalated
+timeout :lapse, fire_at: :lapses_at, action: :lapse, transition_to: :draft
 ```
 
-A timeout must do exactly one thing: run an action OR transition state.
-
-If you need both (send a notification AND change state), use two timeouts at the same deadline:
-
-```elixir
-timeout :escalation_notice, fire_after: {7, :days}, action: :send_escalation_notice
-timeout :escalation, fire_after: {7, :days}, transition_to: :escalated
-```
+With both, `:lapse` is the update that moves the record: the transition to `:draft` is appended to it, so its own changes commit with the move. That action now always leaves the step, so a compile error is raised if anything else in the workflow runs it — another timeout, an `every`, a step's `action`, or a transition of the same name. Give each its own action.
 
 ### Asking for a sub-minute deadline
 

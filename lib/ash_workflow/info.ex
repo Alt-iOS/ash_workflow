@@ -509,7 +509,8 @@ defmodule AshWorkflow.Info do
   * `:on_error` — the step an automatic step falls to on failure, or `nil`.
   * `:timeouts` — one entry per timeout, as `%{name:, to:, fire_after:, fire_at:,
     field:, action:, retry:}`. A timeout that runs an action rather than moving
-    the workflow has a `nil` `:to` and a non-`nil` `:action`. A `fire_at`
+    the workflow has a `nil` `:to` and a non-`nil` `:action`, and one that
+    moves it with an action of its own has both. A `fire_at`
     timeout names the field holding its deadline, so it has a `nil`
     `:fire_after` and a `nil` `:field`.
   * `:everys` — one entry per `every`, as `%{name:, interval:, at:, on:,

@@ -18,7 +18,13 @@ defmodule AshWorkflow.Transformers.AddActions do
 
   - **Timeout transition actions** — for timeouts with `transition_to`, generates
     a hidden update action named `__timeout_<step>_<name>` that transitions to the
-    target state and records the event (`triggered_by: :timeout`).
+    target state and records the event (`triggered_by: :timeout`). A timeout that
+    also names an `action` has those two changes appended to that action instead.
+
+  - **Error path actions** — for an automatic step with `on_error`, generates a
+    hidden update action named `__on_error_<step>` that transitions to the error
+    state (`triggered_by: :error_path`), or appends the same changes to the
+    step's `on_error_action`.
 
   - **`on_signal` handlers** — for each `on_signal`, a read action
     `:__signal_<step>_<signal>_read` that selects only records in the step, a
@@ -378,35 +384,59 @@ defmodule AshWorkflow.Transformers.AddActions do
     steps
     |> Enum.filter(&(&1.on_error && &1.action))
     |> Enum.reduce(dsl, fn step, dsl ->
-      action =
-        Transformer.build_entity!(ResourceDsl, [:actions], :update,
-          name: on_error_action_name(step),
-          accept: [],
-          require_atomic?: false,
-          changes: [
-            Transformer.build_entity!(ResourceDsl, [:actions, :update], :change,
-              change: BuiltinChanges.transition_state(step.on_error)
-            ),
-            Transformer.build_entity!(ResourceDsl, [:actions, :update], :change,
-              change: {RecordEvent, triggered_by: :error_path, transition_name: step.action}
-            )
-          ]
+      changes = [
+        Transformer.build_entity!(ResourceDsl, [:actions, :update], :change,
+          change: BuiltinChanges.transition_state(step.on_error)
+        ),
+        Transformer.build_entity!(ResourceDsl, [:actions, :update], :change,
+          change: {RecordEvent, triggered_by: :error_path, transition_name: step.action}
         )
+      ]
 
-      Transformer.add_entity(dsl, [:actions], action)
+      if step.on_error_action do
+        append_changes(dsl, step, step.on_error_action, changes, "on_error_action")
+      else
+        action =
+          Transformer.build_entity!(ResourceDsl, [:actions], :update,
+            name: on_error_action_name(step),
+            accept: [],
+            require_atomic?: false,
+            changes: changes
+          )
+
+        Transformer.add_entity(dsl, [:actions], action)
+      end
     end)
   end
 
   @doc false
+  def on_error_action_name(%{on_error_action: action}) when not is_nil(action), do: action
   def on_error_action_name(%{name: name}), do: :"__on_error_#{name}"
 
   @doc """
-  Name of the hidden action a transition timeout performs.
+  Name of the action a transition timeout performs: the timeout's own `action`
+  when it names one, otherwise a hidden generated one.
 
-  Scoped by step so the same timeout name can be used on more than one step,
-  the way transition names can.
+  The generated name is scoped by step so the same timeout name can be used on
+  more than one step, the way transition names can.
   """
+  def timeout_action_name(_step, %{action: action}) when not is_nil(action), do: action
   def timeout_action_name(step, timeout), do: :"__timeout_#{step.name}_#{timeout.name}"
+
+  # Appends `changes` to an update action the application declared, which is
+  # how a transition is added to an action that also does work of its own.
+  defp append_changes(dsl, step, name, changes, description) do
+    case ResourceInfo.action(dsl, name) do
+      %{type: :update} = action ->
+        replace_action(dsl, %{action | changes: action.changes ++ changes})
+
+      _ ->
+        raise DslError,
+          path: [:workflow, :step, step.name],
+          message:
+            "#{description} on step :#{step.name} references action :#{name}, but no such update action is defined on the resource."
+    end
+  end
 
   defp add_timeout_actions(dsl, steps) do
     dsl =
@@ -417,23 +447,27 @@ defmodule AshWorkflow.Transformers.AddActions do
         |> Enum.map(fn timeout -> {step, timeout} end)
       end)
       |> Enum.reduce(dsl, fn {step, timeout}, dsl ->
-        action_name = timeout_action_name(step, timeout)
-
-        action =
-          Transformer.build_entity!(ResourceDsl, [:actions], :update,
-            name: action_name,
-            require_atomic?: !pre_checked_identity?(dsl),
-            changes: [
-              Transformer.build_entity!(ResourceDsl, [:actions, :update], :change,
-                change: BuiltinChanges.transition_state(timeout.transition_to)
-              ),
-              Transformer.build_entity!(ResourceDsl, [:actions, :update], :change,
-                change: {RecordEvent, triggered_by: :timeout, transition_name: timeout.name}
-              )
-            ]
+        changes = [
+          Transformer.build_entity!(ResourceDsl, [:actions, :update], :change,
+            change: BuiltinChanges.transition_state(timeout.transition_to)
+          ),
+          Transformer.build_entity!(ResourceDsl, [:actions, :update], :change,
+            change: {RecordEvent, triggered_by: :timeout, transition_name: timeout.name}
           )
+        ]
 
-        Transformer.add_entity(dsl, [:actions], action)
+        if timeout.action do
+          append_changes(dsl, step, timeout.action, changes, "Timeout :#{timeout.name}")
+        else
+          action =
+            Transformer.build_entity!(ResourceDsl, [:actions], :update,
+              name: timeout_action_name(step, timeout),
+              require_atomic?: !pre_checked_identity?(dsl),
+              changes: changes
+            )
+
+          Transformer.add_entity(dsl, [:actions], action)
+        end
       end)
 
     inject_action_timeout_changes(dsl, steps)
@@ -450,7 +484,7 @@ defmodule AshWorkflow.Transformers.AddActions do
     action_timeouts =
       Enum.flat_map(steps, fn step ->
         step.timeouts
-        |> Enum.filter(&(&1.action != nil))
+        |> Enum.filter(&(&1.action != nil and is_nil(&1.transition_to)))
         |> Enum.map(&{step, &1})
       end)
 

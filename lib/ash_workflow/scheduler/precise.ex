@@ -53,6 +53,17 @@ defmodule AshWorkflow.Scheduler.Precise do
     * `:horizon_ms` — how far ahead the sweep arms timers. Defaults to 30000.
     * `:actor`, `:authorize?`, `:tenant` — passed to
       `AshWorkflow.Scheduler.execute/3`.
+    * `:list_tenants` — the tenants the recovery sweep reads a multitenant
+      resource in: a list, a zero-arity function, or `{module, function,
+      args}`, asked again on every sweep. Without it the sweep reads only in
+      `:tenant`. A resource without multitenancy is swept once either way.
+
+  ## Multitenancy
+
+  A timer belongs to the tenant its record was written in. The precise path
+  takes it from the state change, the sweep from `:list_tenants`, and a fire
+  re-reads the record in that tenant. One sweep costs one query per tenant for
+  each unit of work, so `:look_ahead_ms` bounds how many tenants are practical.
 
   ## What this gives up
 

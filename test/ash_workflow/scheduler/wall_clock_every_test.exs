@@ -80,6 +80,24 @@ defmodule AshWorkflow.Scheduler.WallClockEveryTest do
     assert digest_count(record) == 1
   end
 
+  test "where holds a due record back until the expression is true" do
+    zone = "Australia/Sydney"
+    record = create!(zone)
+
+    set_clock(record,
+      state_entered_at: DateTime.add(last_occurrence(zone), -1, :hour),
+      digest_paused: true
+    )
+
+    assert Precise.run_due(Workflow) == 0
+    assert digest_count(record) == 0
+
+    record |> reload() |> set_clock(digest_paused: false)
+
+    assert Precise.run_due(Workflow) == 1
+    assert digest_count(record) == 1
+  end
+
   test "writes the last-fired column rather than moving state_entered_at" do
     zone = "Australia/Sydney"
     record = create!(zone)

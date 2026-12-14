@@ -98,9 +98,17 @@ Step-level `policy` is only meaningful for manual steps.
 
 ## Default Allow for Workflow Actions
 
-When `Ash.Policy.Authorizer` is present on the resource, AshWorkflow injects a default `authorize_if always()` policy scoped to all workflow-generated actions (`:read`, transitions, automatic step actions, and timeout actions). This ensures workflow actions work out of the box without users needing to add a blanket allow policy.
+When `Ash.Policy.Authorizer` is present on the resource, AshWorkflow injects a default `authorize_if always()` policy scoped to all workflow-generated actions (`:read`, transitions, automatic step actions, and timeout actions). This ensures workflow actions work out of the box without users needing to add a blanket allow policy. An action of your own that a step, a timeout, an `every` or `on_error_action` names is one of those actions, so restrict it with a policy of its own if callers must not run it. A caller who runs the action of a transitioning timeout or an `on_error_action` directly moves the record, and the transition log records it as `:timeout` or `:error_path` all the same.
 
 Step-level policies are evaluated **in addition to** this default allow, so they act as restrictive gates on specific manual transitions.
+
+A resource that declares every policy itself leaves the default allow out with `default_policies? false`. Each workflow action is then only what the resource's own policies say, together with any step `policy`, `on_signal` policy and `undo` policy the workflow declares, and an action none of them covers is forbidden. The Oban bypass above is still added, but it covers the actions the jobs run, not the read that finds their records: the resource's read policy has to admit the scheduler, so give it an `actor:` that policy accepts, or nothing runs. `AshWorkflow.Scheduler.Precise` runs no Oban job, so start its timeline with `authorize?: false` or an actor those policies admit.
+
+```elixir
+workflow do
+  default_policies? false
+end
+```
 
 ## Calling Transitions with an Actor
 

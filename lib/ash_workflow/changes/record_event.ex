@@ -287,7 +287,8 @@ defmodule AshWorkflow.Changes.RecordEvent do
         emit_stop(changeset, record)
 
         Scheduler.notify_state_change(record,
-          entered_step?: entered_step?(changeset, record, opts)
+          entered_step?: entered_step?(changeset, record, opts),
+          tenant: changeset.tenant
         )
 
         {:ok, record}

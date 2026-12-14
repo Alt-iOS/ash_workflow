@@ -59,7 +59,7 @@ defmodule AshWorkflow.Scheduler.PreciseCalculatedDeadlineTest do
     record = expiring_in(10_000)
 
     %Timeline{timers: timers} = :sys.get_state(Timeline)
-    key = {@resource, :__timeout_trigger_active_expire, [record.id]}
+    key = {@resource, :__timeout_trigger_active_expire, nil, [record.id]}
 
     assert %{^key => timer} = timers
     assert Process.read_timer(timer) in 8_000..10_100

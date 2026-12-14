@@ -52,6 +52,14 @@ scheduler {AshWorkflow.Scheduler.Oban, actor: %MyApp.SystemActor{reason: "workfl
 
 The value becomes each trigger's `default_actor`, which ash_oban uses for the scheduler's read and for the worker's action when the job stored no actor.
 
+Each trigger streams its records with `:keyset`. `stream_with: :full_read` (or `:offset`) and `stream_batch_size:` are handed to ash_oban as each trigger's options of the same name. ash_oban applies `stream_with` only beside a batch size, so one of 250 is set when `stream_with` is given alone, and it requires the primary read to support keyset pagination either way:
+
+```elixir
+scheduler {AshWorkflow.Scheduler.Oban, stream_with: :full_read, stream_batch_size: 100}
+```
+
+On a resource with context multitenancy, a record entering an automatic step is queued under the tenant of the call that moved it. The cron poll reads once per tenant ash_oban's `list_tenants` returns, and that defaults to no tenant at all: declare `list_tenants` in the resource's `oban` block, or the poll finds nothing (and fails outright on a resource that requires a tenant). `AshWorkflow.Scheduler.Precise` arms each timer in the tenant of the state change; its recovery sweep reads in the tenants its timeline's `:list_tenants` returns, or only in `:tenant` without it.
+
 `AshWorkflow.Scheduler.Precise` arms a timer per deadline instead, so its floor is a millisecond and a sub-minute `fire_after` compiles. Select it in the `workflow` block and start `AshWorkflow.Scheduler.Precise.Timeline` with the resources it recovers deadlines for:
 
 ```elixir
@@ -131,6 +139,8 @@ end
 - `action` (required): References a user-defined update action on the resource.
 - `on_success` (required): The step to transition to when the action succeeds. Repeatable — see below.
 - `on_error` (optional): Step to transition to on failure. If omitted, the record stays in the current state on error.
+- `on_error_action` (optional, requires `on_error`): an update action of your own that moves the failed record to `on_error`, instead of the generated `:__on_error_<step>`. The transition is appended to it, so its own changes run in the same update. Declare `argument :error, :term` on it to receive the failure. If the action itself fails, the record stays in the step. Nothing else in the workflow may run that action.
+- `where` (optional): an expression that must also be true for the step's action to run, e.g. `where expr(held == false)`. The record waits in the step until it is. A related resource the expression reads is read under its own read policy, as the scheduler's actor. `timeout` and `every` take `where` too.
 - Must NOT have `transitions` or `terminal true`.
 
 #### Retry
@@ -382,6 +392,11 @@ timeout :expire, fire_after: {14, :days}, transition_to: :expired
 ```
 
 - `transition_to`: Forces the workflow to move to the specified step.
+- `action` beside `transition_to`: the move is made by that update action of your own instead of the generated `:__timeout_<step>_<name>`, so its changes run in the update that moves the record. Nothing else in the workflow may run that action.
+
+```elixir
+timeout :lapse, fire_at: :lapses_at, action: :lapse, transition_to: :draft
+```
 
 ### Workflow-Level Options
 
@@ -401,13 +416,14 @@ end
 - `state_attribute` (optional): the attribute the current step is stored in. Defaults to `:state`. AshWorkflow passes it down to `ash_state_machine`, so set it here rather than in a `state_machine` block. Everything generated follows it: the `match` expression on each unit of scheduled work, the `current_step`, `available_actions`, `transition_targets`, `pending_deadlines` and `workflow_terminated_at` calculations, and the recommended indexes. `state_entered_at` keeps its name either way.
 - `queue` (optional): the Oban queue for all generated triggers. Defaults to `:workflow`. The queue MUST exist in your Oban config or Oban raises at boot.
 - `check_interval` (optional): Oban cron expression controlling how often every trigger on the resource polls — automatic steps and timeouts alike. Defaults to `"* * * * *"` (every minute). Individual timeouts can override it.
+- `default_policies?` (optional, default `true`): set to `false` to leave out the catch-all `authorize_if always()` policy over the workflow's actions, on a resource that declares every policy itself. The bypass for Oban-run actions is still added; the read that finds their records answers to the resource's read policy, so pass the scheduler an `actor:` it admits.
 - `terminated_at_calculation` (optional): the name of the generated calculation that returns when the record entered a terminal step, or `nil` while it is still running. Defaults to `:workflow_terminated_at`. Rename it when the resource already has a field by that name.
 
 Prefer raising `check_interval` over leaving the default when deadlines are measured in days. Every automatic step and every timeout gets its own scheduler, and each runs a query on every tick regardless of whether any record is waiting, so the cost scales with the number of triggers on the resource.
 
 ### Timeout Rules
 
-- Each timeout must have EITHER `action` OR `transition_to` — not both, not neither.
+- Each timeout must have an `action`, a `transition_to`, or both. With both, the action is what moves the record.
 - Supported duration units: `:seconds`, `:minutes`, `:hours`, `:days`.
 - `check_interval` (optional): Oban cron expression for how often to poll. Defaults to the workflow-level `check_interval`, which itself defaults to `"* * * * *"` (every minute).
 - `terminated_at_calculation` (optional): the name of the generated calculation that returns when the record entered a terminal step, or `nil` while it is still running. Defaults to `:workflow_terminated_at`. Rename it when the resource already has a field by that name.
@@ -602,7 +618,7 @@ AshWorkflow generates these automatically — do NOT define them yourself:
 | `:workflow_terminated_at` calculation | `state_entered_at` while in a terminal step, `nil` otherwise. Rename it with `terminated_at_calculation` |
 | Primary `:read` action | Added if automatic steps exist (needed for Oban triggers) |
 | Transition update actions | One per manual transition |
-| Timeout transition actions | Hidden `__timeout_<step>_<name>` actions |
+| Timeout transition actions | Hidden `__timeout_<step>_<name>` actions, or the timeout's own `action` |
 | Oban triggers | Schedulers and workers for automatic steps and timeouts |
 | State machine DSL | States, transitions, initial state |
 
@@ -707,10 +723,13 @@ AshWorkflow validates your workflow at compile time and raises clear errors for:
 
 - Missing steps (no non-terminal steps defined)
 - Invalid step configuration (e.g., a step with both `action` and `transitions`, or with neither)
-- Timeouts with both `action` and `transition_to` (or neither)
+- Timeouts with neither `action` nor `transition_to`
+- `on_error_action` without `on_error`, or naming no update action
+- An action that a transitioning timeout or `on_error_action` moves the record with, also run by something else in the workflow
 - References to undefined steps (in `on_success`, `on_error`, `transition :to`, `timeout :transition_to`)
 - An automatic step declaring no `on_success`
 - More than one unconditional `on_success` on a step, or an unconditional `on_success` declared before a conditional one (it would shadow it)
+- `where` on a step with no `action`
 - An automatic step whose `on_success` is entirely conditional (no trailing unconditional fallback) and declares neither `on_error` nor a timeout with `transition_to`
 - Unreachable steps (not connected to any initial step via any path)
 - A create action whose `transition_state` names a step that is not initial

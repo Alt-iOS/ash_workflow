@@ -11,7 +11,8 @@ defmodule AshWorkflow.Transformers.AddStateMachine do
   - **Transitions** for each step type:
     - *Automatic steps* — `transition :step_action, from: [:step_name], to: [...]`, where
       `to` is every target across the step's `on_success` entries.
-      If `on_error` is set, a transition named `__on_error_<step>` to the error
+      If `on_error` is set, a transition named `__on_error_<step>` (or the
+      step's `on_error_action`) to the error
       state is added — declared on the error handler action rather than on the
       step's own action, since that is what AshOban invokes when the step fails.
     - *Manual steps* — one transition per declared `transition` entity,
@@ -19,7 +20,8 @@ defmodule AshWorkflow.Transformers.AddStateMachine do
     - *Undoable transitions* — when the workflow declares an `undo` block, two
       `:undo` transitions per undoable edge, one in each direction, so both a
       rewind and a subsequent redo are permitted.
-    - *Timeouts with `transition_to`* — a transition named `__timeout_<step>_<name>`,
+    - *Timeouts with `transition_to`* — a transition named `__timeout_<step>_<name>`
+      (or the timeout's own `action`),
       e.g. `transition :__timeout_review_escalation, from: [:review], to: [:escalated]`
     - *`on_signal` with `transition_to`* — a transition named `__signal_<step>_<signal>`,
       e.g. `transition :__signal_awaiting_payment_payment_settled, from: [:awaiting_payment], to: [:fulfilling]`

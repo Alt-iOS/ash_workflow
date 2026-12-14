@@ -10,7 +10,7 @@ What happens next depends on whether the step declares `on_error`.
 
 ### With `on_error`
 
-`AshWorkflow.Transformers.AddActions` generates a hidden update action named `__on_error_<step>` and `AshWorkflow.Transformers.AddScheduler` wires it to the generated trigger's `on_error`. That action transitions the record to the error state and records the event.
+`AshWorkflow.Transformers.AddActions` generates a hidden update action named `__on_error_<step>` and `AshWorkflow.Transformers.AddScheduler` wires it to the generated trigger's `on_error`. That action transitions the record to the error state and records the event. A step that names an `on_error_action` gets no generated action: the transition is appended to that update action of yours, which receives the failure as its `error` argument when it declares `argument :error, :term`.
 
 ```elixir
 workflow do

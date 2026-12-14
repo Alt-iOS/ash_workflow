@@ -44,6 +44,7 @@ defmodule AshWorkflow.Entities.Timeout do
     :fire_at,
     :action,
     :transition_to,
+    :where,
     :check_interval,
     self_scheduled?: false,
     __spark_metadata__: nil,
@@ -59,6 +60,7 @@ defmodule AshWorkflow.Entities.Timeout do
           fire_at: atom() | nil,
           action: atom() | nil,
           transition_to: atom() | nil,
+          where: Ash.Expr.t() | nil,
           check_interval: String.t() | nil,
           self_scheduled?: boolean(),
           field: atom() | nil,
@@ -89,11 +91,26 @@ defmodule AshWorkflow.Entities.Timeout do
     ],
     action: [
       type: :atom,
-      doc: "Action to run when the timeout fires. Does not change state."
+      doc: """
+      Action to run when the timeout fires. On its own it does not change
+      state. Alongside `transition_to` it is the action that performs the
+      move: AshWorkflow adds the transition to it in place of generating one,
+      so its own changes run in the same update.
+      """
     ],
     transition_to: [
       type: :atom,
       doc: "Step to force-transition to when the timeout fires."
+    ],
+    where: [
+      type: :any,
+      doc: """
+      An Ash expression a record must also satisfy for this timeout to fire, for example
+      `expr(held == false)`. It is added to the condition the scheduler selects
+      records with, so a record it excludes is left in the step until the
+      expression holds. A related resource it reads is read under that
+      resource's own read policy, as the scheduler's actor.
+      """
     ],
     self_scheduled?: [
       type: :boolean,

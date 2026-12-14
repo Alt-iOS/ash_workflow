@@ -21,6 +21,9 @@ defmodule AshWorkflow.Verifiers.ValidateWorkflow do
          :ok <- validate_references(steps),
          :ok <- validate_timeout_actions(dsl, steps),
          :ok <- validate_every_actions(dsl, steps),
+         :ok <- validate_on_error_actions(steps),
+         :ok <- validate_step_where(steps),
+         :ok <- validate_moving_actions(steps),
          :ok <- validate_shared_transition_policies(steps),
          :ok <- validate_create_starting_steps(dsl, steps) do
       validate_reachability(steps)
@@ -333,21 +336,13 @@ defmodule AshWorkflow.Verifiers.ValidateWorkflow do
   end
 
   defp validate_timeout_target(step, timeout) do
-    cond do
-      timeout.action != nil and timeout.transition_to != nil ->
-        step_error(
-          step,
-          "Timeout :#{timeout.name} on step :#{step.name} must have either action or transition_to, not both."
-        )
-
-      timeout.action == nil and timeout.transition_to == nil ->
-        step_error(
-          step,
-          "Timeout :#{timeout.name} on step :#{step.name} must have either action or transition_to."
-        )
-
-      true ->
-        :ok
+    if timeout.action == nil and timeout.transition_to == nil do
+      step_error(
+        step,
+        "Timeout :#{timeout.name} on step :#{step.name} must have an action, a transition_to, or both."
+      )
+    else
+      :ok
     end
   end
 
@@ -402,6 +397,71 @@ defmodule AshWorkflow.Verifiers.ValidateWorkflow do
          )}
       end
     end)
+  end
+
+  defp validate_on_error_actions(steps) do
+    case Enum.find(steps, &(&1.on_error_action && is_nil(&1.on_error))) do
+      nil ->
+        :ok
+
+      step ->
+        step_error(
+          step,
+          "Step :#{step.name} declares on_error_action without on_error. on_error names the step the action moves the record to."
+        )
+    end
+  end
+
+  defp validate_step_where(steps) do
+    case Enum.find(steps, &(not is_nil(&1.where) and is_nil(&1.action))) do
+      nil ->
+        :ok
+
+      step ->
+        step_error(
+          step,
+          "Step :#{step.name} declares where without an action. where holds back an automatic step's action; guard a transition with a policy or a validation on its action."
+        )
+    end
+  end
+
+  # A timeout's `action` beside `transition_to`, and a step's `on_error_action`,
+  # have a transition appended to them. That action then moves the record one
+  # way, so nothing else in the workflow may run it.
+  defp validate_moving_actions(steps) do
+    moving =
+      for(
+        step <- steps,
+        timeout <- step.timeouts,
+        timeout.action && timeout.transition_to,
+        do: {step, timeout.action, "timeout :#{timeout.name}"}
+      ) ++
+        for(
+          step <- steps,
+          step.on_error_action,
+          do: {step, step.on_error_action, "on_error_action"}
+        )
+
+    used = Enum.flat_map(steps, &actions_run/1)
+
+    case Enum.find(moving, fn {_step, action, _by} -> Enum.count(used, &(&1 == action)) > 1 end) do
+      nil ->
+        :ok
+
+      {step, action, by} ->
+        step_error(
+          step,
+          "Action :#{action} is the action #{by} on step :#{step.name} moves the record with, so nothing else in the workflow may run it. Give each its own action."
+        )
+    end
+  end
+
+  defp actions_run(step) do
+    Enum.reject([step.action, step.on_error_action], &is_nil/1) ++
+      Enum.map(step.transitions, & &1.name) ++
+      (step.timeouts |> Enum.map(& &1.action) |> Enum.reject(&is_nil/1)) ++
+      Enum.map(step.everys, & &1.action) ++
+      (step.on_signals |> Enum.map(& &1.action) |> Enum.reject(&is_nil/1))
   end
 
   defp validate_references(steps) do

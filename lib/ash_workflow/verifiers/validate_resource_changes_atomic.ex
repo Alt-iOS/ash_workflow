@@ -35,8 +35,10 @@ defmodule AshWorkflow.Verifiers.ValidateResourceChangesAtomic do
   # Every action AshWorkflow creates, plus transition actions it extends. A
   # transition action the author declared still counts: it fails the same way,
   # and `require_atomic? false` on it is the author's opt-out, which the filter
-  # on `require_atomic?` respects. Automatic step actions and the actions a
-  # timeout or `every` names are the author's own and stay out of this check.
+  # on `require_atomic?` respects. So does an action a transitioning timeout or
+  # `on_error_action` names, since the transition is appended to it. Automatic
+  # step actions and the other actions a timeout or `every` names are the
+  # author's own and stay out of this check.
   defp atomic_workflow_actions(dsl) do
     names = workflow_action_names(dsl)
 

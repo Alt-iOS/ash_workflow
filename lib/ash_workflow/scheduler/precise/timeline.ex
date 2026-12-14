@@ -2,7 +2,8 @@ defmodule AshWorkflow.Scheduler.Precise.Timeline do
   @moduledoc """
   Holds the armed deadlines for `AshWorkflow.Scheduler.Precise`.
 
-  One timer per pending deadline, keyed by resource, work name and primary key.
+  One timer per pending deadline, keyed by resource, work name, tenant and
+  primary key.
   A record entering a step replaces every timer it already had, and a record
   reaching a terminal step drops them.
 
@@ -53,6 +54,7 @@ defmodule AshWorkflow.Scheduler.Precise.Timeline do
     :look_ahead_ms,
     :horizon_ms,
     :action_opts,
+    :list_tenants,
     resources: [],
     timers: %{}
   ]
@@ -65,7 +67,7 @@ defmodule AshWorkflow.Scheduler.Precise.Timeline do
     * `:resources` — the workflow resources to sweep for pending deadlines.
     * `:name` — the process name. Defaults to this module.
     * `:leader`, `:look_ahead_ms`, `:horizon_ms`, `:actor`, `:authorize?`,
-      `:tenant` — see `AshWorkflow.Scheduler.Precise`.
+      `:tenant`, `:list_tenants` — see `AshWorkflow.Scheduler.Precise`.
   """
   def start_link(opts) do
     {name, opts} = Keyword.pop(opts, :name, __MODULE__)
@@ -144,7 +146,8 @@ defmodule AshWorkflow.Scheduler.Precise.Timeline do
       leader: Leader.normalize(opts[:leader]),
       look_ahead_ms: Keyword.get(opts, :look_ahead_ms, @default_look_ahead_ms),
       horizon_ms: Keyword.get(opts, :horizon_ms, @default_horizon_ms),
-      action_opts: Keyword.take(opts, [:actor, :authorize?, :tenant])
+      action_opts: Keyword.take(opts, [:actor, :authorize?, :tenant]),
+      list_tenants: opts[:list_tenants]
     }
 
     warn_if_clustered_without_election(state)
@@ -172,8 +175,8 @@ defmodule AshWorkflow.Scheduler.Precise.Timeline do
 
     state =
       if Leader.leader?(state.leader) do
-        {_resource, _name, primary_key} = key
-        fire(work, primary_key, attempt, state)
+        {_resource, _name, tenant, primary_key} = key
+        fire(work, tenant, primary_key, attempt, state)
       else
         state
       end
@@ -212,13 +215,37 @@ defmodule AshWorkflow.Scheduler.Precise.Timeline do
 
   defp sweep_resource(state, resource) do
     if precise?(resource) do
-      resource
-      |> Info.scheduled_work()
-      |> Enum.reduce(state, &sweep_work(&2, &1))
+      for tenant <- tenants(state, resource),
+          work <- Info.scheduled_work(resource),
+          reduce: state do
+        swept -> %{sweep_work(in_tenant(swept, tenant), work) | action_opts: state.action_opts}
+      end
     else
       state
     end
   end
+
+  defp tenants(%{list_tenants: nil}, _resource), do: [nil]
+
+  defp tenants(%{list_tenants: list_tenants}, resource) do
+    if Ash.Resource.Info.multitenancy_strategy(resource),
+      do: list_tenants(list_tenants),
+      else: [nil]
+  rescue
+    error ->
+      warn_unreadable(resource, error)
+
+      []
+  end
+
+  defp list_tenants(tenants) when is_list(tenants), do: tenants
+  defp list_tenants(fun) when is_function(fun, 0), do: fun.()
+  defp list_tenants({module, function, args}), do: apply(module, function, args)
+
+  defp in_tenant(state, nil), do: state
+
+  defp in_tenant(state, tenant),
+    do: %{state | action_opts: Keyword.put(state.action_opts, :tenant, tenant)}
 
   # A resource may be listed in `:resources` while its workflow selects another
   # scheduler. Sweeping it would run work the selected scheduler is also
@@ -260,6 +287,7 @@ defmodule AshWorkflow.Scheduler.Precise.Timeline do
       Ash.Expr.expr(^in_step(work))
       |> until_filter(work)
       |> max_fires_filter(work)
+      |> where_filter(work)
 
     read(work.resource, filter, state, Work.deadline_loads(work))
   end
@@ -274,6 +302,7 @@ defmodule AshWorkflow.Scheduler.Precise.Timeline do
       Ash.Expr.expr(^in_step(work) and ^field_due(work, field, bound) and ^Work.not_fired(work))
       |> until_filter(work)
       |> max_fires_filter(work)
+      |> where_filter(work)
 
     read(work.resource, filter, state, Work.deadline_loads(work))
   end
@@ -396,7 +425,7 @@ defmodule AshWorkflow.Scheduler.Precise.Timeline do
         # handed to `deadline_changed/2` is whatever the caller held, and a
         # deadline already in the past would otherwise run its action without
         # anything confirming the record still occupies the step.
-        fire(work, primary_key(record), 1, state)
+        fire(work, tenant(record), primary_key(record), 1, state)
 
       delay ->
         key = key(work, record)
@@ -471,7 +500,14 @@ defmodule AshWorkflow.Scheduler.Precise.Timeline do
   defp to_timer_ms(microseconds), do: div(microseconds + 999, 1_000) + 1
 
   defp key(%Work{} = work, record) do
-    {work.resource, work.name, primary_key(record)}
+    {work.resource, work.name, tenant(record), primary_key(record)}
+  end
+
+  defp tenant(%resource{} = record) do
+    with tenant when not is_nil(tenant) <- record.__metadata__[:tenant],
+         strategy when not is_nil(strategy) <- Ash.Resource.Info.multitenancy_strategy(resource) do
+      Ash.ToTenant.to_tenant(tenant, resource)
+    end
   end
 
   defp primary_key(record) do
@@ -482,7 +518,7 @@ defmodule AshWorkflow.Scheduler.Precise.Timeline do
 
   # Firing
 
-  defp fire(%Work{} = work, primary_key, attempt, state) do
+  defp fire(%Work{} = work, tenant, primary_key, attempt, state) do
     pk_filter =
       work.resource
       |> Ash.Resource.Info.primary_key()
@@ -490,7 +526,7 @@ defmodule AshWorkflow.Scheduler.Precise.Timeline do
 
     filter = Ash.Expr.expr(^Ash.Expr.expr(^pk_filter) and ^recheck_filter(work))
 
-    case read(work.resource, filter, state, Work.deadline_loads(work)) do
+    case read(work.resource, filter, in_tenant(state, tenant), Work.deadline_loads(work)) do
       # The record left the step, or its deadline moved. Whatever armed this
       # timer is out of date, and doing nothing is the correct outcome.
       [] -> state
@@ -509,9 +545,13 @@ defmodule AshWorkflow.Scheduler.Precise.Timeline do
     Ash.Expr.expr(^in_step(work))
     |> until_filter(work)
     |> max_fires_filter(work)
+    |> where_filter(work)
   end
 
   defp recheck_filter(%Work{match: match}), do: match
+
+  defp where_filter(filter, %Work{where: nil}), do: filter
+  defp where_filter(filter, %Work{where: where}), do: Ash.Expr.expr(^filter and ^where)
 
   defp due_now?(%Work{deadline: %{wall_clock: _schedule}} = work, record) do
     case Scheduler.due_at(work, record) do
@@ -589,11 +629,12 @@ defmodule AshWorkflow.Scheduler.Precise.Timeline do
 
   defp drop_timers_for(state, record) do
     primary_key = primary_key(record)
+    tenant = tenant(record)
     resource = record.__struct__
 
     state.timers
     |> Map.keys()
-    |> Enum.filter(&match?({^resource, _name, ^primary_key}, &1))
+    |> Enum.filter(&match?({^resource, _name, ^tenant, ^primary_key}, &1))
     |> Enum.reduce(state, &cancel_timer(&2, &1))
   end
 

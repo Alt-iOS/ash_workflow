@@ -39,6 +39,16 @@ defmodule AshWorkflow.Scheduler.Oban do
           scheduler {AshWorkflow.Scheduler.Oban,
                      actor: %MyApp.SystemActor{reason: "workflow"}}
 
+    * `:stream_with` and `:stream_batch_size` — handed to ash_oban as every
+      generated trigger's options of the same name, which say how its
+      scheduler streams the records it reads. ash_oban streams with `:keyset`
+      by default and applies `:stream_with` only beside a batch size, so one
+      of 250 is set when `:stream_with` is given alone. Whichever is chosen,
+      ash_oban requires the primary read to support keyset pagination.
+
+          scheduler {AshWorkflow.Scheduler.Oban,
+                     stream_with: :full_read, stream_batch_size: 100}
+
   ## Entering an automatic step
 
   An automatic step has no deadline, so a record is due the moment it enters
@@ -54,7 +64,9 @@ defmodule AshWorkflow.Scheduler.Oban do
   block, not in the `workflow`, does not run `AshWorkflow.Changes.RecordEvent`,
   so a record it moves into an automatic step also waits for the poll.
 
-  The queued job carries no actor, the same as a job the cron poll queues.
+  The queued job carries no actor, the same as a job the cron poll queues. It
+  carries the tenant the state change ran in, when the resource has
+  multitenancy.
 
   ## Retry
 
@@ -72,6 +84,7 @@ defmodule AshWorkflow.Scheduler.Oban do
   """
   use AshWorkflow.Scheduler
 
+  alias Ash.Resource.Info, as: ResourceInfo
   alias AshWorkflow.Scheduler.Work
   alias Spark.Dsl.Transformer
   alias Spark.Error.DslError
@@ -109,29 +122,50 @@ defmodule AshWorkflow.Scheduler.Oban do
 
   defp add_trigger(dsl, work, opts) do
     trigger =
-      Transformer.build_entity!(AshOban, [:oban, :triggers], :trigger,
-        name: work.name,
-        action: work.action,
-        where: work.match,
-        queue: queue(dsl, opts),
-        on_error: work.on_error,
-        max_attempts: work.retry.max_attempts,
-        backoff: oban_backoff(work.retry.backoff),
-        worker_module_name: module_name(work, Workers),
-        scheduler_module_name: module_name(work, Schedulers),
-        scheduler_cron: check_interval(dsl, work, opts),
-        default_actor: opts[:actor],
-        stream_with: :keyset
+      Transformer.build_entity!(
+        AshOban,
+        [:oban, :triggers],
+        :trigger,
+        [
+          name: work.name,
+          action: work.action,
+          where: work.match,
+          queue: queue(dsl, opts),
+          on_error: work.on_error,
+          max_attempts: work.retry.max_attempts,
+          backoff: oban_backoff(work.retry.backoff),
+          worker_module_name: module_name(work, Workers),
+          scheduler_module_name: module_name(work, Schedulers),
+          scheduler_cron: check_interval(dsl, work, opts),
+          default_actor: opts[:actor]
+        ] ++ stream_opts(opts)
       )
 
     Transformer.add_entity(dsl, [:oban, :triggers], trigger)
   end
 
   @impl AshWorkflow.Scheduler
-  def step_entered(record, works) do
+  def step_entered(%resource{} = record, works) do
+    opts = tenant_opts(resource, record.__metadata__[:tenant])
+
     works
     |> Enum.filter(&(&1.kind == :step))
-    |> Enum.each(&AshOban.run_trigger(record, &1.name))
+    |> Enum.each(&AshOban.run_trigger(record, &1.name, opts))
+  end
+
+  # A record of a context-multitenant resource names its tenant in no
+  # attribute, so ash_oban cannot read it off the record and would queue the
+  # job for no tenant.
+  # ash_oban applies a trigger's `stream_with` only beside a batch size.
+  defp stream_opts(opts) do
+    stream = Keyword.take(opts, [:stream_with, :stream_batch_size])
+    if stream[:stream_with], do: Keyword.put_new(stream, :stream_batch_size, 250), else: stream
+  end
+
+  defp tenant_opts(resource, tenant) do
+    if tenant && ResourceInfo.multitenancy_strategy(resource),
+      do: [tenant: Ash.ToTenant.to_tenant(tenant, resource)],
+      else: []
   end
 
   # ash_oban's trigger `backoff` is in seconds, which is why a duration tuple

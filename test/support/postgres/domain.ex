@@ -23,5 +23,6 @@ defmodule AshWorkflowTest.Postgres.Domain do
     resource AshWorkflowTest.Postgres.UpsertTransition
     resource AshWorkflowTest.Postgres.SignalWorkflow
     resource AshWorkflowTest.Postgres.ActorScheduledWorkflow
+    resource AshWorkflowTest.Postgres.GuardedWorkflow
   end
 end

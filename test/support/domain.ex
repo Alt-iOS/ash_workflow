@@ -93,5 +93,7 @@ defmodule AshWorkflowTest.Domain do
     resource AshWorkflowTest.Payment
     resource AshWorkflowTest.MultipleInitialRuntimeWorkflow
     resource AshWorkflowTest.MultipleInitialRuntimeLog
+    resource AshWorkflowTest.TenantWorkflow
+    resource AshWorkflowTest.PreciseTenantWorkflow
   end
 end

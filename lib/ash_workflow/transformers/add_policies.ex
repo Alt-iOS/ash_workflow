@@ -37,7 +37,7 @@ defmodule AshWorkflow.Transformers.AddPolicies do
      transition actions, automatic step actions, timeout actions, `every`
      actions, read actions, and user-defined create actions, so workflow
      initialization and background execution aren't blocked by other policies
-     on the resource.
+     on the resource. Left out when the workflow sets `default_policies? false`.
 
   Skips all policy generation if `Authorizer` is not configured
   on the resource.
@@ -82,7 +82,11 @@ defmodule AshWorkflow.Transformers.AddPolicies do
 
       dsl = add_undo_policy(dsl, existing_policies)
       dsl = add_signal_policies(dsl, steps)
-      dsl = add_default_allow_policy(dsl, workflow_action_names)
+
+      dsl =
+        if Transformer.get_option(dsl, [:workflow], :default_policies?, true),
+          do: add_default_allow_policy(dsl, workflow_action_names),
+          else: dsl
 
       {:ok, dsl}
     else
@@ -114,13 +118,7 @@ defmodule AshWorkflow.Transformers.AddPolicies do
       steps
       |> Enum.reject(&Step.terminal?/1)
       |> Enum.flat_map(fn step -> Enum.map(step.timeouts, &{step, &1}) end)
-      |> Enum.map(fn {step, timeout} ->
-        if timeout.transition_to do
-          AddActions.timeout_action_name(step, timeout)
-        else
-          timeout.action
-        end
-      end)
+      |> Enum.map(fn {step, timeout} -> AddActions.timeout_action_name(step, timeout) end)
 
     every_actions =
       steps
@@ -172,13 +170,7 @@ defmodule AshWorkflow.Transformers.AddPolicies do
       steps
       |> Enum.reject(&Step.terminal?/1)
       |> Enum.flat_map(fn step -> Enum.map(step.timeouts, &{step, &1}) end)
-      |> Enum.map(fn {step, timeout} ->
-        if timeout.transition_to do
-          AddActions.timeout_action_name(step, timeout)
-        else
-          timeout.action
-        end
-      end)
+      |> Enum.map(fn {step, timeout} -> AddActions.timeout_action_name(step, timeout) end)
 
     every_actions =
       steps

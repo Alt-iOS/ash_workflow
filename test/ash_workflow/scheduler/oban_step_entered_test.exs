@@ -24,6 +24,14 @@ defmodule AshWorkflow.Scheduler.ObanStepEnteredTest do
     assert_enqueued(worker: worker(), args: %{"primary_key" => %{"id" => record.id}})
   end
 
+  test "a tenant given to a resource with no multitenancy stays out of the job" do
+    record = Workflow.create!(%{}, tenant: "tenant_a")
+
+    assert [%{args: args}] = all_enqueued(worker: worker())
+    assert args["primary_key"] == %{"id" => record.id}
+    assert args["tenant"] == nil
+  end
+
   test "the step's job routing back to the step queues no second job" do
     record = Workflow.create!()
 

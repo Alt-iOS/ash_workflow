@@ -9,6 +9,8 @@ defmodule AshWorkflowTest.WallClockWorkflow do
   The polled Oban trigger's `where` clause is a Postgres fragment instead, and
   `AshWorkflowTest.Postgres.WallClockWorkflow` covers that side.
 
+  `where` holds the digest back while `digest_paused` is set.
+
   `set_clock` is a plain update action outside the workflow, so a test can
   move `state_entered_at` and `digest_fired_at` to either side of an
   occurrence without waiting for a real clock.
@@ -35,6 +37,7 @@ defmodule AshWorkflowTest.WallClockWorkflow do
         time_zone :candidate_time_zone
         action :send_digest
         last_fired_field :digest_fired_at
+        where expr(digest_paused == false)
       end
     end
 
@@ -76,5 +79,6 @@ defmodule AshWorkflowTest.WallClockWorkflow do
     attribute :title, :string, allow_nil?: false, public?: true
     attribute :candidate_time_zone, :string, allow_nil?: false, public?: true
     attribute :digest_count, :integer, allow_nil?: false, default: 0, public?: true
+    attribute :digest_paused, :boolean, allow_nil?: false, default: false, public?: true
   end
 end

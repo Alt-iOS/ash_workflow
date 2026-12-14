@@ -134,6 +134,7 @@ defmodule AshWorkflow.Entities.Every do
     :on,
     :time_zone,
     :action,
+    :where,
     :until,
     :check_interval,
     :last_fired_field,
@@ -153,6 +154,7 @@ defmodule AshWorkflow.Entities.Every do
           on: [atom()] | nil,
           time_zone: atom() | String.t() | nil,
           action: atom(),
+          where: Ash.Expr.t() | nil,
           until: AshWorkflow.Duration.t() | nil,
           check_interval: String.t() | nil,
           last_fired_field: atom() | nil,
@@ -222,6 +224,16 @@ defmodule AshWorkflow.Entities.Every do
       type: :atom,
       required: true,
       doc: "Action to run each time the interval elapses. Does not change state."
+    ],
+    where: [
+      type: :any,
+      doc: """
+      An Ash expression a record must also satisfy for this action to fire, for example
+      `expr(held == false)`. It is added to the condition the scheduler selects
+      records with, so a record it excludes is left in the step until the
+      expression holds. A related resource it reads is read under that
+      resource's own read policy, as the scheduler's actor.
+      """
     ],
     until: [
       type: {:custom, AshWorkflow.Duration, :validate, []},

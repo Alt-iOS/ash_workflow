@@ -19,7 +19,8 @@ defmodule AshWorkflow.Transformers.AddScheduler do
   opposite ones. `match` selects records eligible now, for an implementation
   that polls. `deadline` is the rule for computing the exact instant, for an
   implementation that arms timers. For a timeout they describe the same fact:
-  `match` is true exactly when `deadline` has passed.
+  `match` is true exactly when `deadline` has passed and the declaration's own
+  `where`, when it has one, holds.
   """
   use Spark.Dsl.Transformer
 
@@ -72,7 +73,8 @@ defmodule AshWorkflow.Transformers.AddScheduler do
         step: step_name,
         action: step.action,
         on_error: on_error(step),
-        match: in_step(state_attribute, step_name),
+        match: guarded(in_step(state_attribute, step_name), step.where),
+        where: step.where,
         deadline: nil,
         retry: step.retry || %Retry{}
       }
@@ -98,13 +100,6 @@ defmodule AshWorkflow.Transformers.AddScheduler do
     step_name = step.name
     field = Timeout.deadline_field(timeout)
 
-    action =
-      if timeout.transition_to do
-        AddActions.timeout_action_name(step, timeout)
-      else
-        timeout.action
-      end
-
     work = %Work{
       # Scoped by step so two steps can declare a timeout with the same name.
       name: :"__timeout_trigger_#{step_name}_#{timeout.name}",
@@ -112,7 +107,8 @@ defmodule AshWorkflow.Transformers.AddScheduler do
       resource: resource,
       step: step_name,
       timeout: timeout.name,
-      action: action,
+      action: AddActions.timeout_action_name(step, timeout),
+      where: timeout.where,
       deadline: %{field: field, fire_after: timeout.fire_after},
       repeat?: false,
       # A transition timeout leaves the step it matched on, which is itself a
@@ -129,8 +125,11 @@ defmodule AshWorkflow.Transformers.AddScheduler do
         ^in_step(state_attribute, step_name) and ^due(timeout, field) and ^Work.not_fired(work)
       )
 
-    %{work | match: match}
+    %{work | match: guarded(match, timeout.where)}
   end
+
+  defp guarded(match, nil), do: match
+  defp guarded(match, where), do: Ash.Expr.expr(^match and ^where)
 
   defp every_works(steps, resource, state_attribute) do
     steps
@@ -155,6 +154,7 @@ defmodule AshWorkflow.Transformers.AddScheduler do
       |> backoff_match(every, field, fires_field)
       |> max_fires_match(every, field, fires_field)
       |> until_match(every)
+      |> guarded(every.where)
 
     %Work{
       # Scoped by step so two steps can declare an every with the same name.
@@ -165,6 +165,7 @@ defmodule AshWorkflow.Transformers.AddScheduler do
       timeout: every.name,
       action: every.action,
       match: match,
+      where: every.where,
       deadline: every_deadline(field, every, wall_clock),
       repeat?: true,
       until: every.until,

@@ -55,6 +55,12 @@ defmodule AshWorkflow.Scheduler.Work do
   `%AshWorkflow.Entities.Retry{}`, one attempt and no retry, so a scheduler
   implementation can read `work.retry.max_attempts` without a nil check.
 
+  ## `where`
+
+  The `where` expression a step, timeout or `every` declares, or `nil`. `match`
+  already folds it in. It is exposed for an implementation that builds a filter
+  of its own from `deadline`, which has to add it.
+
   ## `until`
 
   Only set for an `every` that bounds itself. `match` already folds the bound
@@ -106,6 +112,7 @@ defmodule AshWorkflow.Scheduler.Work do
           on_error: atom() | nil,
           match: Ash.Expr.t(),
           deadline: deadline() | nil,
+          where: Ash.Expr.t() | nil,
           repeat?: boolean(),
           until: AshWorkflow.Duration.t() | nil,
           fired_field: atom() | nil,
@@ -126,6 +133,7 @@ defmodule AshWorkflow.Scheduler.Work do
     :action,
     :match,
     :deadline,
+    where: nil,
     on_error: nil,
     repeat?: false,
     until: nil,
