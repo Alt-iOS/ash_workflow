@@ -58,6 +58,12 @@ Each trigger streams its records with `:keyset`. `stream_with: :full_read` (or `
 scheduler {AshWorkflow.Scheduler.Oban, stream_with: :full_read, stream_batch_size: 100}
 ```
 
+Any other ash_oban trigger option goes in `trigger:`, set on every generated trigger and taking precedence over what the scheduler sets:
+
+```elixir
+scheduler {AshWorkflow.Scheduler.Oban, trigger: [read_action: :for_worker, trigger_once?: true]}
+```
+
 On a resource with context multitenancy, a record entering an automatic step is queued under the tenant of the call that moved it. The cron poll reads once per tenant ash_oban's `list_tenants` returns, and that defaults to no tenant at all: declare `list_tenants` in the resource's `oban` block, or the poll finds nothing (and fails outright on a resource that requires a tenant). `AshWorkflow.Scheduler.Precise` arms each timer in the tenant of the state change; its recovery sweep reads in the tenants its timeline's `:list_tenants` returns, or only in `:tenant` without it.
 
 `AshWorkflow.Scheduler.Precise` arms a timer per deadline instead, so its floor is a millisecond and a sub-minute `fire_after` compiles. Select it in the `workflow` block and start `AshWorkflow.Scheduler.Precise.Timeline` with the resources it recovers deadlines for:

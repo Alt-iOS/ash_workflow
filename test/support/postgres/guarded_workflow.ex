@@ -32,7 +32,9 @@ defmodule AshWorkflowTest.Postgres.GuardedWorkflow do
     default_policies?(false)
 
     scheduler {AshWorkflow.Scheduler.Oban,
-               stream_with: :full_read, actor: %AshWorkflowTest.SystemActor{reason: "guarded"}}
+               stream_with: :full_read,
+               trigger: [trigger_once?: true],
+               actor: %AshWorkflowTest.SystemActor{reason: "guarded"}}
 
     step :syncing do
       action :sync

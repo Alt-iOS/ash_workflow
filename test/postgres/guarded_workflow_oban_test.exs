@@ -182,6 +182,12 @@ defmodule AshWorkflowTest.Postgres.GuardedWorkflowObanTest do
     end
   end
 
+  describe "trigger" do
+    test "its options are set on every generated trigger" do
+      assert Workflow |> AshOban.Info.oban_triggers() |> Enum.all?(& &1.trigger_once?)
+    end
+  end
+
   describe "stream_with" do
     test "reaches every generated trigger, with the batch size ash_oban needs beside it" do
       triggers = AshOban.Info.oban_triggers(Workflow)

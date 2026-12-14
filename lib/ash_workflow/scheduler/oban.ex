@@ -49,6 +49,14 @@ defmodule AshWorkflow.Scheduler.Oban do
           scheduler {AshWorkflow.Scheduler.Oban,
                      stream_with: :full_read, stream_batch_size: 100}
 
+    * `:trigger` — any other ash_oban trigger options, set on every generated
+      trigger and taking precedence over what this scheduler sets. Use it for
+      what the workflow has no word for, such as the read action a trigger
+      finds and reloads its records with:
+
+          scheduler {AshWorkflow.Scheduler.Oban,
+                     trigger: [read_action: :for_worker, trigger_once?: true]}
+
   ## Entering an automatic step
 
   An automatic step has no deadline, so a record is due the moment it enters
@@ -138,7 +146,9 @@ defmodule AshWorkflow.Scheduler.Oban do
           scheduler_module_name: module_name(work, Schedulers),
           scheduler_cron: check_interval(dsl, work, opts),
           default_actor: opts[:actor]
-        ] ++ stream_opts(opts)
+        ]
+        |> Keyword.merge(stream_opts(opts))
+        |> Keyword.merge(Keyword.get(opts, :trigger, []))
       )
 
     Transformer.add_entity(dsl, [:oban, :triggers], trigger)
