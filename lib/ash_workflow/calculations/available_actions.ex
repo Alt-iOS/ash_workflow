@@ -27,9 +27,11 @@ defmodule AshWorkflow.Calculations.AvailableActions do
 
   defp maybe_filter_by_auth(actions, _record, %{actor: nil}), do: actions
 
-  defp maybe_filter_by_auth(actions, record, %{actor: actor}) do
+  defp maybe_filter_by_auth(actions, record, %{actor: actor} = context) do
+    opts = if tenant = Map.get(context, :tenant), do: [tenant: tenant], else: []
+
     Enum.filter(actions, fn action_name ->
-      Ash.can?({record, action_name}, actor)
+      Ash.can?({record, action_name}, actor, opts)
     end)
   end
 end
