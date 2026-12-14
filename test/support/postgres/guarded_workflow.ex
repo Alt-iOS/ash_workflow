@@ -29,7 +29,7 @@ defmodule AshWorkflowTest.Postgres.GuardedWorkflow do
   end
 
   workflow do
-    default_policies?(false)
+    default_policies? false
 
     scheduler {AshWorkflow.Scheduler.Oban,
                stream_with: :full_read,
@@ -41,7 +41,7 @@ defmodule AshWorkflowTest.Postgres.GuardedWorkflow do
       where expr(held == false)
       on_success :committed
       on_error :failed
-      on_error_action(:fail)
+      on_error_action :fail
     end
 
     step :committed do

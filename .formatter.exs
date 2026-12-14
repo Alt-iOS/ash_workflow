@@ -6,6 +6,7 @@ spark_locals_without_parens = [
   belongs_to_actor: 2,
   belongs_to_actor: 3,
   check_interval: 1,
+  default_policies?: 1,
   delivery: 1,
   emit: 1,
   emit: 2,
@@ -24,8 +25,10 @@ spark_locals_without_parens = [
   interval: 1,
   last_fired_field: 1,
   max_attempts: 1,
+  max_fires: 1,
   on: 1,
   on_error: 1,
+  on_error_action: 1,
   on_signal: 1,
   on_signal: 2,
   on_success: 1,
@@ -62,6 +65,7 @@ spark_locals_without_parens = [
   until: 1,
   values: 1,
   when: 1,
+  where: 1,
   within: 1
 ]
 

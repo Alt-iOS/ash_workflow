@@ -31,7 +31,7 @@ defmodule AshWorkflowTest.EveryBackoffWorkflow do
       every :capped do
         interval {1, :hours}
         action :send_capped
-        max_fires(2)
+        max_fires 2
       end
 
       every :fixed do

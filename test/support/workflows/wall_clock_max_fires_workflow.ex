@@ -20,7 +20,7 @@ defmodule AshWorkflowTest.WallClockMaxFiresWorkflow do
         at ~T[09:00:00]
         time_zone "Australia/Sydney"
         action :send_digest
-        max_fires(2)
+        max_fires 2
       end
     end
 
