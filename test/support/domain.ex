@@ -81,6 +81,7 @@ defmodule AshWorkflowTest.Domain do
     resource AshWorkflowTest.OnSuccessSelfLoopWorkflow
     resource AshWorkflowTest.OnSuccessBackwardLoopWorkflow
     resource AshWorkflowTest.OnSuccessCalculationWorkflow
+    resource AshWorkflowTest.OnSuccessTemplateWorkflow
     resource AshWorkflowTest.StatusWorkflow
     resource AshWorkflowTest.StatusLog
     resource AshWorkflowTest.RetryWorkflow

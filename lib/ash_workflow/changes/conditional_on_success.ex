@@ -80,6 +80,7 @@ defmodule AshWorkflow.Changes.ConditionalOnSuccess do
   # yet stored; the data layer would compute it from the stored ones.
   defp routed(changeset, routes, resource, actor) do
     record = record_after_action(changeset)
+    routes = fill_templates(routes, changeset, actor)
 
     routes
     |> Enum.flat_map(&Routing.references(&1.when, resource))
@@ -102,6 +103,20 @@ defmodule AshWorkflow.Changes.ConditionalOnSuccess do
       {:ok, record} -> find_matching_target(routes, record, resource)
       {:error, error} -> {:error, error}
     end
+  end
+
+  defp fill_templates(routes, changeset, actor) do
+    opts = [
+      actor: actor,
+      args: changeset.arguments,
+      context: changeset.context,
+      changeset: changeset
+    ]
+
+    Enum.map(routes, fn
+      %{when: nil} = route -> route
+      route -> %{route | when: Ash.Expr.fill_template(route.when, opts)}
+    end)
   end
 
   defp stored_elsewhere?(%Ash.Query.Ref{relationship_path: [_ | _]}), do: true

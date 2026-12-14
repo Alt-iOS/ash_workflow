@@ -15,8 +15,10 @@ defmodule AshWorkflow.OnSuccessTest do
   alias AshWorkflowTest.OnSuccessNilConditionWorkflow
   alias AshWorkflowTest.OnSuccessSelfLoopWorkflow
   alias AshWorkflowTest.OnSuccessShorthandWorkflow
+  alias AshWorkflowTest.OnSuccessTemplateWorkflow
   alias AshWorkflowTest.OnSuccessThreeWayWorkflow
   alias AshWorkflowTest.OnSuccessWorkflow
+  alias AshWorkflowTest.Reviewer
 
   describe "state machine generation" do
     test "the step's action transitions to every conditional on_success target" do
@@ -407,6 +409,39 @@ defmodule AshWorkflow.OnSuccessTest do
 
       {:ok, failed} = Ash.update(record, action: :__on_error_screening)
       assert failed.state == :screening_failed
+    end
+  end
+
+  describe "template filling (^context, ^arg, ^actor)" do
+    test "fills ^context alongside related fields loaded onto the record" do
+      {:ok, sponsor} = Ash.create(Reviewer, %{name: "Direct"}, action: :create)
+
+      {:ok, record} =
+        OnSuccessTemplateWorkflow.create(%{title: "accepted", sponsor_id: sponsor.id})
+
+      {:ok, result} = Ash.update(record, action: :submit)
+      assert result.state == :accepted
+    end
+
+    test "routes on ^context set in before_transaction without storing it" do
+      {:ok, record} = OnSuccessTemplateWorkflow.create(%{title: "processing"})
+
+      {:ok, result} = Ash.update(record, action: :submit)
+      assert result.state == :polling
+    end
+
+    test "routes on ^arg and ^actor templates" do
+      {:ok, r1} = OnSuccessTemplateWorkflow.create(%{title: "other"})
+      {:ok, rejected} = Ash.update(r1, %{force_reject: true}, action: :submit)
+      assert rejected.state == :rejected
+
+      {:ok, r2} = OnSuccessTemplateWorkflow.create(%{title: "other"})
+      {:ok, escalated} = Ash.update(r2, action: :submit, actor: %{role: :admin})
+      assert escalated.state == :escalated
+
+      {:ok, r3} = OnSuccessTemplateWorkflow.create(%{title: "other"})
+      {:ok, fallback} = Ash.update(r3, action: :submit, actor: %{role: :user})
+      assert fallback.state == :fallback
     end
   end
 end
